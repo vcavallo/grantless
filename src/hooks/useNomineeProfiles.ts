@@ -1,6 +1,20 @@
 import { useNostr } from '@nostrify/react';
-import { useQuery } from '@tanstack/react-query';
-import { NSchema as n, type NostrMetadata } from '@nostrify/nostrify';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { NSchema as n, type NostrEvent, type NostrMetadata } from '@nostrify/nostrify';
+import { partialPublisher, queryRelays } from '@/lib/relayQuery';
+
+/** Parse the latest kind-0 of each pubkey, skipping unparseable metadata. */
+function parseProfiles(events: NostrEvent[]): Map<string, NostrMetadata> {
+  const profiles = new Map<string, NostrMetadata>();
+  for (const event of events) {
+    try {
+      profiles.set(event.pubkey, n.json().pipe(n.metadata()).parse(event.content));
+    } catch {
+      // The card falls back to the npub.
+    }
+  }
+  return profiles;
+}
 
 /**
  * Batch-fetch kind-0 profiles for a set of nominee pubkeys from the given
@@ -11,36 +25,23 @@ import { NSchema as n, type NostrMetadata } from '@nostrify/nostrify';
  */
 export function useNomineeProfiles(pubkeys: string[], relays: string[]) {
   const { nostr } = useNostr();
+  const queryClient = useQueryClient();
   const authors = [...pubkeys].sort();
+  const queryKey = ['nominee-profiles', authors, relays];
 
   return useQuery({
-    queryKey: ['nominee-profiles', authors, relays],
+    queryKey,
     queryFn: async (c) => {
       const signal = AbortSignal.any([c.signal, AbortSignal.timeout(8000)]);
-      const events = await nostr.query(
-        [{ kinds: [0], authors }],
-        relays.length > 0 ? { signal, relays } : { signal },
-      );
-
-      // Keep the latest kind-0 per pubkey, then parse its metadata.
-      const latest = new Map<string, (typeof events)[number]>();
-      for (const event of events) {
-        const prev = latest.get(event.pubkey);
-        if (!prev || event.created_at > prev.created_at) {
-          latest.set(event.pubkey, event);
-        }
-      }
-
-      const profiles = new Map<string, NostrMetadata>();
-      for (const [pubkey, event] of latest) {
-        try {
-          profiles.set(pubkey, n.json().pipe(n.metadata()).parse(event.content));
-        } catch {
-          // Ignore unparseable metadata — the card falls back to a generated name.
-        }
-      }
-      return profiles;
+      const publish = partialPublisher<Map<string, NostrMetadata>>(queryClient, queryKey);
+      const events = await queryRelays(nostr, relays, [{ kinds: [0], authors }], {
+        signal,
+        onEvents: (soFar) => publish(parseProfiles(soFar)),
+      });
+      return parseProfiles(events);
     },
+    // Keep names already on screen while a longer list of pubkeys loads.
+    placeholderData: (previous) => previous,
     enabled: authors.length > 0,
     staleTime: 60_000,
   });

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useApplicantCurationLists } from '@/hooks/useApplicantCurationLists';
 import { useTaskProposals } from '@/hooks/useCatallax';
 import { useGoalsProgress } from '@/hooks/useGoalsProgress';
+import { isAwaitingFullResult } from '@/lib/relayQuery';
 import {
   aggregateContributors,
   applicantsForCurator,
@@ -19,8 +20,9 @@ export function useCuratorContributors(curatorPubkey: string | null): {
   contributors: RankedContributor[];
   isLoading: boolean;
 } {
-  const { lists, status } = useApplicantCurationLists();
-  const { data: tasks = [], isLoading: tasksLoading } = useTaskProposals();
+  const { lists, status, isPartial } = useApplicantCurationLists();
+  const tasksQuery = useTaskProposals();
+  const { data: tasks = [] } = tasksQuery;
 
   const applicants = useMemo(
     () => (curatorPubkey ? applicantsForCurator(lists, curatorPubkey) : []),
@@ -45,5 +47,7 @@ export function useCuratorContributors(curatorPubkey: string | null): {
     [progressByGoal],
   );
 
-  return { contributors, isLoading: status === 'loading' || tasksLoading || goalsLoading };
+  // A ranking built from half the data would be wrong, so wait for all of it.
+  const isLoading = status === 'loading' || isPartial || isAwaitingFullResult(tasksQuery) || goalsLoading;
+  return { contributors, isLoading };
 }

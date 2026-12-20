@@ -68,7 +68,6 @@ const defaultConfig: AppConfig = envRelay
 const presetRelays = [
   { url: defaultRelay, name: 'Grantless' },
   { url: 'wss://tags.brainstorm.world/relay', name: 'Brainstorm tags' },
-  { url: 'wss://relay.nostr.band', name: 'Nostr.Band' },
   { url: 'wss://relay.primal.net', name: 'Primal' },
 ];
 

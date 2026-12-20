@@ -4,6 +4,7 @@ import { NostrContext } from '@nostrify/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAppContext } from '@/hooks/useAppContext';
 import { RelayMode } from '@/contexts/AppContext';
+import { createCachedVerifier, queryRelays } from '@/lib/relayQuery';
 
 interface NostrProviderProps {
   children: React.ReactNode;
@@ -53,9 +54,10 @@ const NostrProvider: React.FC<NostrProviderProps> = (props) => {
 
   // Initialize NPool only once
   if (!pool.current) {
-    pool.current = new NPool({
+    const verifyEvent = createCachedVerifier();
+    const nostr = new NPool({
       open(url: string) {
-        return new NRelay1(url);
+        return new NRelay1(url, { verifyEvent });
       },
       reqRouter(filters) {
         const relays = getActiveRelays();
@@ -65,6 +67,22 @@ const NostrProvider: React.FC<NostrProviderProps> = (props) => {
         return getActiveRelays();
       },
     });
+
+    // NPool's own query waits for every relay, so one that is down holds each query
+    // until it times out. Ours moves on once the relays that are up have answered.
+    nostr.query = (filters, opts) =>
+      queryRelays(nostr, opts?.relays ?? getActiveRelays(), filters, { signal: opts?.signal });
+
+    // Start connecting now, while the page's own code is still downloading.
+    for (const url of getActiveRelays()) {
+      try {
+        nostr.relay(url);
+      } catch {
+        // Malformed relay URL in the user's settings; queries skip it too.
+      }
+    }
+
+    pool.current = nostr;
   }
 
   return (

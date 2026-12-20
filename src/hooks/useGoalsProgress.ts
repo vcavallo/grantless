@@ -41,7 +41,9 @@ export function useGoalsProgress(goalIds: string[]): {
     },
     enabled: ids.length > 0,
     staleTime: 30_000,
+    // Keep funding already on screen while a longer list of goals loads.
+    placeholderData: ids.length > 0 ? (previous) => previous : undefined,
   });
 
-  return { progressByGoal: query.data ?? new Map<string, GoalProgress>(), isLoading: query.isLoading };
+  return { progressByGoal: query.data ?? new Map<string, GoalProgress>(), isLoading: query.isLoading || query.isPlaceholderData };
 }

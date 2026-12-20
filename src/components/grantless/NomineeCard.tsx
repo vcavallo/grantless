@@ -4,12 +4,15 @@ import { nip19 } from 'nostr-tools';
 import { shortNpub } from '@/lib/shortNpub';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { NomineeProjectItem } from './NomineeProjectItem';
 import type { GoalProgress, TaskProposal } from '@/lib/catallax';
 
 interface NomineeCardProps {
   pubkey: string;
   tasks: TaskProposal[];
+  /** Tasks are still arriving, so having none yet doesn't mean there are none. */
+  tasksLoading?: boolean;
   /** Profile metadata (batch-fetched by the browser); falls back when absent. */
   metadata?: NostrMetadata;
   /** Funding progress per goal id (for funding-state cards). */
@@ -25,7 +28,7 @@ const PREVIEW_COUNT = 3;
  * name and a "view more" link lead to the applicant's full project page, so a
  * prolific applicant never overruns the browse grid.
  */
-export function NomineeCard({ pubkey, tasks, metadata, progressByGoal }: NomineeCardProps) {
+export function NomineeCard({ pubkey, tasks, tasksLoading, metadata, progressByGoal }: NomineeCardProps) {
   const name = metadata?.name;
   const displayName = name ?? shortNpub(pubkey);
   const image = metadata?.picture;
@@ -56,7 +59,9 @@ export function NomineeCard({ pubkey, tasks, metadata, progressByGoal }: Nominee
         </Link>
       </CardHeader>
       <CardContent>
-        {tasks.length === 0 ? (
+        {tasks.length === 0 && tasksLoading ? (
+          <Skeleton className="h-14 w-full" />
+        ) : tasks.length === 0 ? (
           <p className="text-sm text-muted-foreground">No projects yet</p>
         ) : (
           <div className="space-y-2">

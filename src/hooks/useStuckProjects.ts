@@ -1,5 +1,6 @@
 import { useApplicantCurationLists } from '@/hooks/useApplicantCurationLists';
 import { useTaskProposals } from '@/hooks/useCatallax';
+import { isAwaitingFullResult } from '@/lib/relayQuery';
 import { findStuckProjects, vouchedApplicantPubkeys, type StuckProjects } from '@/lib/grantless';
 
 /**
@@ -9,11 +10,12 @@ import { findStuckProjects, vouchedApplicantPubkeys, type StuckProjects } from '
  * lives in `findStuckProjects` — this hook is just the data wiring.
  */
 export function useStuckProjects(): StuckProjects & { isLoading: boolean } {
-  const { data: tasks = [], isLoading: tasksLoading } = useTaskProposals();
-  const { lists, status } = useApplicantCurationLists();
+  const tasksQuery = useTaskProposals();
+  const { data: tasks = [] } = tasksQuery;
+  const { lists, status, isPartial } = useApplicantCurationLists();
 
   const vouched = vouchedApplicantPubkeys(lists);
   const { unvouched, arbiterless } = findStuckProjects(tasks, vouched);
 
-  return { unvouched, arbiterless, isLoading: tasksLoading || status === 'loading' };
+  return { unvouched, arbiterless, isLoading: isAwaitingFullResult(tasksQuery) || isPartial || status === 'loading' };
 }

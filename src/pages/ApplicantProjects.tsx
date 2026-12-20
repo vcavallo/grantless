@@ -4,6 +4,7 @@ import { Helmet } from 'react-helmet-async';
 import { ArrowLeft } from 'lucide-react';
 import { useAuthor } from '@/hooks/useAuthor';
 import { useTaskProposals } from '@/hooks/useCatallax';
+import { isAwaitingFullResult } from '@/lib/relayQuery';
 import { useGoalsProgress } from '@/hooks/useGoalsProgress';
 import { filterTasks, groupTasksByPatron, parsePubkey, sortTasks } from '@/lib/grantless';
 import { shortNpub } from '@/lib/shortNpub';
@@ -29,11 +30,14 @@ export default function ApplicantProjects() {
   const displayName = name ?? (pubkey ? shortNpub(pubkey) : 'Applicant');
   const initial = (name ?? (pubkey ? shortNpub(pubkey).slice(5) : 'A')).slice(0, 2).toUpperCase();
 
-  const { data: allTasks = [], isLoading } = useTaskProposals();
+  const tasksQuery = useTaskProposals();
+  const { data: allTasks = [] } = tasksQuery;
   const tasks = useMemo(() => {
     if (!pubkey) return [];
     return groupTasksByPatron(allTasks).get(pubkey) ?? [];
   }, [allTasks, pubkey]);
+
+  const isLoading = tasks.length === 0 && isAwaitingFullResult(tasksQuery);
 
   const goalIds = useMemo(
     () => tasks.filter((t) => t.goalId).map((t) => t.goalId as string),

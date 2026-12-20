@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { NostrEvent } from '@nostrify/nostrify';
 import { useNostr } from '@nostrify/react';
 import { useAppContext } from '@/hooks/useAppContext';
 import { getActiveRelays } from '@/lib/relays';
+import { partialPublisher, queryRelays } from '@/lib/relayQuery';
 import {
   CATALLAX_KINDS,
   parseArbiterAnnouncement,
@@ -70,13 +72,58 @@ export function useArbiterAnnouncements() {
   });
 }
 
+/** Reduce raw task events to the latest authorized version of each task, newest first. */
+function latestTaskProposals(events: NostrEvent[], status?: TaskStatus): TaskProposal[] {
+  const parsedTasks = events
+    .map(parseTaskProposal)
+    .filter((task): task is TaskProposal => task !== null);
+
+  // Handle parameterized replaceable events - only keep the latest per patronPubkey+d combination
+  // Note: task.pubkey should equal task.patronPubkey, but we use patronPubkey to be explicit
+  const latestTasks = new Map<string, TaskProposal>();
+
+  parsedTasks.forEach(task => {
+    // Use patronPubkey+d as the key since patrons own their task proposals
+    const key = `${task.patronPubkey}:${task.d}`;
+    const existing = latestTasks.get(key);
+
+    // Accept updates from patron, arbiter, or worker (all authorized parties)
+    const isAuthorizedUpdater = task.pubkey === task.patronPubkey ||
+                               task.pubkey === task.arbiterPubkey ||
+                               task.pubkey === task.workerPubkey;
+
+    if (!isAuthorizedUpdater) {
+      console.warn('Ignoring task update from unauthorized party:', task.pubkey, 'task:', task.d);
+      return;
+    }
+
+    if (!existing || task.created_at > existing.created_at) {
+      latestTasks.set(key, task);
+    }
+  });
+
+  let result = Array.from(latestTasks.values());
+
+  // Apply status filter AFTER deduplication to ensure we have the latest status
+  if (status) {
+    result = result.filter(task => task.status === status);
+  }
+
+  result = result.sort((a, b) => b.created_at - a.created_at);
+
+  return result;
+}
+
 export function useTaskProposals(status?: TaskStatus) {
   const { nostr } = useNostr();
   const { config, presetRelays } = useAppContext();
   const activeRelays = getActiveRelays(config, presetRelays);
 
+  const queryClient = useQueryClient();
+  const queryKey = ['catallax', 'tasks', status, activeRelays];
+
   return useQuery({
-    queryKey: ['catallax', 'tasks', status, activeRelays],
+    queryKey,
     queryFn: async (c) => {
       // Lower than the other catallax queries: the browse shows cached-first (SWR +
       // persisted cache), so a snappier cold-load budget beats blocking on a slow relay.
@@ -92,46 +139,13 @@ export function useTaskProposals(status?: TaskStatus) {
         }
       ];
 
-      const events = await nostr.query(filters, { signal });
-
-      const parsedTasks = events
-        .map(parseTaskProposal)
-        .filter((task): task is TaskProposal => task !== null);
-
-      // Handle parameterized replaceable events - only keep the latest per patronPubkey+d combination
-      // Note: task.pubkey should equal task.patronPubkey, but we use patronPubkey to be explicit
-      const latestTasks = new Map<string, TaskProposal>();
-
-      parsedTasks.forEach(task => {
-        // Use patronPubkey+d as the key since patrons own their task proposals
-        const key = `${task.patronPubkey}:${task.d}`;
-        const existing = latestTasks.get(key);
-
-        // Accept updates from patron, arbiter, or worker (all authorized parties)
-        const isAuthorizedUpdater = task.pubkey === task.patronPubkey ||
-                                   task.pubkey === task.arbiterPubkey ||
-                                   task.pubkey === task.workerPubkey;
-
-        if (!isAuthorizedUpdater) {
-          console.warn('Ignoring task update from unauthorized party:', task.pubkey, 'task:', task.d);
-          return;
-        }
-
-        if (!existing || task.created_at > existing.created_at) {
-          latestTasks.set(key, task);
-        }
+      const publish = partialPublisher<TaskProposal[]>(queryClient, queryKey);
+      const events = await queryRelays(nostr, activeRelays, filters, {
+        signal,
+        onEvents: (soFar) => publish(latestTaskProposals(soFar, status)),
       });
 
-      let result = Array.from(latestTasks.values());
-
-      // Apply status filter AFTER deduplication to ensure we have the latest status
-      if (status) {
-        result = result.filter(task => task.status === status);
-      }
-
-      result = result.sort((a, b) => b.created_at - a.created_at);
-
-      return result;
+      return latestTaskProposals(events, status);
     },
   });
 }

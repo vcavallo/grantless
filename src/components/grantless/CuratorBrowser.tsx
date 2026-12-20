@@ -8,6 +8,7 @@ import { useTaskProposals } from '@/hooks/useCatallax';
 import { useGoalsProgress } from '@/hooks/useGoalsProgress';
 import { useAppContext } from '@/hooks/useAppContext';
 import { getActiveRelays } from '@/lib/relays';
+import { isAwaitingFullResult } from '@/lib/relayQuery';
 import {
   applicantsForCurator,
   distinctCurators,
@@ -37,6 +38,24 @@ import {
 
 const STORAGE_KEY = 'grantless:lastCurator';
 
+function ApplicantGridSkeleton() {
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      {Array.from({ length: 4 }).map((_, i) => (
+        <Card key={i}>
+          <CardContent className="space-y-3 py-6">
+            <div className="flex items-center gap-3">
+              <Skeleton className="h-10 w-10 rounded-full" />
+              <Skeleton className="h-4 w-32" />
+            </div>
+            <Skeleton className="h-4 w-full" />
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 /**
  * Browse a curator's vouched-for applicants: discover curators, pick one (or deep-link
  * via `/c/:npub`), resolve their applicants, and render their projects with funding,
@@ -46,7 +65,11 @@ export function CuratorBrowser({ curatorNpub }: { curatorNpub?: string }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const autoOpenArbiter = searchParams.get('compose') === 'arbiter';
-  const { lists, status, relays } = useApplicantCurationLists();
+  // Ask for tasks before lists: both go over the same connections, and the few tasks
+  // would otherwise queue behind hundreds of list events.
+  const tasksQuery = useTaskProposals();
+  const { data: tasks = [] } = tasksQuery;
+  const { lists, status, isPartial: listsPartial, relays } = useApplicantCurationLists();
   const { config, presetRelays } = useAppContext();
 
   // Resolve profiles from the active relay set ∪ the relays where the curation
@@ -97,7 +120,6 @@ export function CuratorBrowser({ curatorNpub }: { curatorNpub?: string }) {
     [lists, selected],
   );
 
-  const { data: tasks = [] } = useTaskProposals();
   const tasksByPatron = useMemo(() => groupTasksByPatron(tasks), [tasks]);
   const { data: applicantProfiles } = useNomineeProfiles(applicants, profileRelays);
 
@@ -146,19 +168,7 @@ export function CuratorBrowser({ curatorNpub }: { curatorNpub?: string }) {
     return (
       <div className="space-y-6">
         <Skeleton className="h-10 w-full max-w-sm" />
-        <div className="grid gap-4 sm:grid-cols-2">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Card key={i}>
-              <CardContent className="space-y-3 py-6">
-                <div className="flex items-center gap-3">
-                  <Skeleton className="h-10 w-10 rounded-full" />
-                  <Skeleton className="h-4 w-32" />
-                </div>
-                <Skeleton className="h-4 w-full" />
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+        <ApplicantGridSkeleton />
       </div>
     );
   }
@@ -226,7 +236,9 @@ export function CuratorBrowser({ curatorNpub }: { curatorNpub?: string }) {
         </p>
       )}
 
-      {selected && applicants.length === 0 && (
+      {selected && applicants.length === 0 && listsPartial && <ApplicantGridSkeleton />}
+
+      {selected && applicants.length === 0 && !listsPartial && (
         <Card className="border-dashed">
           <CardContent className="space-y-6 px-8 py-12 text-center">
             <p className="text-muted-foreground">
@@ -243,6 +255,7 @@ export function CuratorBrowser({ curatorNpub }: { curatorNpub?: string }) {
           <NomineeGrid
             pubkeys={applicantsToShow}
             tasksByPatron={filteredByPatron}
+            tasksLoading={isAwaitingFullResult(tasksQuery)}
             profiles={applicantProfiles}
             progressByGoal={progressByGoal}
           />

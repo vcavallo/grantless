@@ -13,14 +13,14 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
  */
 export function PatronGuidance({ task }: { task: TaskProposal }) {
   const { user } = useCurrentUser();
-  const { lists, status } = useApplicantCurationLists();
+  const { lists, status, isPartial } = useApplicantCurationLists();
 
   if (!user || user.pubkey !== task.patronPubkey || task.status === 'concluded') return null;
 
   const needsArbiter = !task.arbiterPubkey && task.status === 'proposed';
   // Only judge visibility once the curation lookup has settled — don't cry "invisible"
   // while lists are still loading or a relay errored (best-effort, like the Admin panel).
-  const curationSettled = status === 'ready' || status === 'empty';
+  const curationSettled = !isPartial && (status === 'ready' || status === 'empty');
   const notVisible = curationSettled && !vouchedApplicantPubkeys(lists).has(task.patronPubkey);
 
   if (!needsArbiter && !notVisible) return null;
